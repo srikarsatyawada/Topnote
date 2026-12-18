@@ -1,0 +1,280 @@
+import AppKit
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+public final class SpotifyController {
+    public nonisolated static let spotifyBundleID = "com.spotify.client"
+    private static let playbackNotificationName = Notification.Name("com.spotify.client.PlaybackStateChanged")
+
+    public private(set) var track: TrackInfo = .empty
+    public private(set) var artwork: NSImage?
+    public private(set) var isSpotifyRunning: Bool = false
+    public var isPopoverOpen: Bool = false {
+        didSet {
+            updateProgressTimer()
+            if isPopoverOpen && isSpotifyRunning {
+                Task { await refreshFromSpotify() }
+            }
+        }
+    }
+
+    private let artworkCache = NSCache<NSURL, NSImage>()
+    private var artworkTask: Task<Void, Never>?
+    private var progressTask: Task<Void, Never>?
+    private var distributedObserver: NSObjectProtocol?
+    private var terminateObserver: NSObjectProtocol?
+    private var launchObserver: NSObjectProtocol?
+
+    public var shouldShowInMenuBar: Bool {
+        track.shouldShowInMenuBar
+    }
+
+    public init() {
+        artworkCache.countLimit = 40
+    }
+
+    public func start() {
+        isSpotifyRunning = Self.checkSpotifyRunning()
+
+        distributedObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Self.playbackNotificationName,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let payload = SpotifyNotificationPayload(userInfo: notification.userInfo ?? [:])
+            Task { @MainActor [weak self] in
+                self?.handlePlaybackNotification(payload: payload)
+            }
+        }
+
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        terminateObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == Self.spotifyBundleID else { return }
+            Task { @MainActor [weak self] in
+                self?.handleSpotifyTerminated()
+            }
+        }
+
+        launchObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == Self.spotifyBundleID else { return }
+            Task { @MainActor [weak self] in
+                self?.isSpotifyRunning = true
+                await self?.refreshFromSpotify()
+            }
+        }
+
+        if isSpotifyRunning {
+            Task { await refreshFromSpotify() }
+        }
+    }
+
+    public func stop() {
+        if let distributedObserver {
+            DistributedNotificationCenter.default().removeObserver(distributedObserver)
+            self.distributedObserver = nil
+        }
+        if let terminateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(terminateObserver)
+            self.terminateObserver = nil
+        }
+        if let launchObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(launchObserver)
+            self.launchObserver = nil
+        }
+        artworkTask?.cancel()
+        progressTask?.cancel()
+    }
+
+    public func refreshFromSpotify() async {
+        guard Self.checkSpotifyRunning() else {
+            handleSpotifyTerminated()
+            return
+        }
+        isSpotifyRunning = true
+
+        let script = """
+        set sep to ASCII character 31
+        tell application "Spotify"
+            set pState to (player state as string)
+            if pState is "stopped" then
+                return "stopped" & sep & "" & sep & "" & sep & "" & sep & "" & sep & "" & sep & "0" & sep & "0"
+            end if
+            set tID to id of current track
+            set tName to name of current track
+            set tArtist to artist of current track
+            set tAlbum to album of current track
+            set tArtwork to artwork url of current track
+            set tDuration to duration of current track
+            set tPosition to player position
+            return pState & sep & tID & sep & tName & sep & tArtist & sep & tAlbum & sep & tArtwork & sep & tDuration & sep & tPosition
+        end tell
+        """
+
+        guard let output = await Self.runAppleScript(script),
+              let parsed = SpotifyParser.parseAppleScriptOutput(output) else {
+            return
+        }
+
+        let previousArtworkURL = track.artworkURL
+        let previousTrackID = track.id
+        track = parsed
+        updateProgressTimer()
+
+        if parsed.id != previousTrackID || parsed.artworkURL != previousArtworkURL || artwork == nil {
+            loadArtwork(for: parsed.artworkURL)
+        }
+    }
+
+    public func togglePlayPause() {
+        guard Self.checkSpotifyRunning() else { return }
+        Task {
+            _ = await Self.runAppleScript("tell application \"Spotify\" to playpause")
+            try? await Task.sleep(for: .milliseconds(120))
+            await refreshFromSpotify()
+        }
+    }
+
+    public func nextTrack() {
+        guard Self.checkSpotifyRunning() else { return }
+        Task {
+            _ = await Self.runAppleScript("tell application \"Spotify\" to next track")
+            try? await Task.sleep(for: .milliseconds(150))
+            await refreshFromSpotify()
+        }
+    }
+
+    public func previousTrack() {
+        guard Self.checkSpotifyRunning() else { return }
+        Task {
+            _ = await Self.runAppleScript("tell application \"Spotify\" to previous track")
+            try? await Task.sleep(for: .milliseconds(150))
+            await refreshFromSpotify()
+        }
+    }
+
+    public func openSpotify() {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.spotifyBundleID) {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+
+    private func handlePlaybackNotification(payload: SpotifyNotificationPayload) {
+        isSpotifyRunning = true
+        let previousID = track.id
+        let updated = SpotifyParser.parseNotificationPayload(payload, existingTrack: track)
+        track = updated
+        updateProgressTimer()
+
+        if updated.state == .stopped {
+            artwork = nil
+            return
+        }
+
+        if updated.id != previousID || updated.artworkURL == nil {
+            if updated.id != previousID {
+                artwork = nil
+            }
+            Task { await refreshFromSpotify() }
+        }
+    }
+
+    private func handleSpotifyTerminated() {
+        isSpotifyRunning = false
+        track = .empty
+        artwork = nil
+        updateProgressTimer()
+    }
+
+    private func updateProgressTimer() {
+        progressTask?.cancel()
+        progressTask = nil
+
+        guard isPopoverOpen, track.state == .playing, track.durationSeconds > 0 else {
+            return
+        }
+
+        progressTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self else { break }
+                guard self.isPopoverOpen, self.track.state == .playing else { break }
+                let nextPos = min(self.track.positionSeconds + 1, self.track.durationSeconds)
+                self.track.positionSeconds = nextPos
+            }
+        }
+    }
+
+    private func loadArtwork(for url: URL?) {
+        artworkTask?.cancel()
+        guard let url else {
+            artwork = nil
+            return
+        }
+
+        if let cached = artworkCache.object(forKey: url as NSURL) {
+            artwork = cached
+            return
+        }
+
+        artworkTask = Task { [weak self] in
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                guard !Task.isCancelled, let image = NSImage(data: data) else { return }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.artworkCache.setObject(image, forKey: url as NSURL)
+                    if self.track.artworkURL == url {
+                        self.artwork = image
+                    }
+                }
+            } catch {
+                // Keep placeholder artwork if offline or request cancelled.
+            }
+        }
+    }
+
+    private static func checkSpotifyRunning() -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: spotifyBundleID).isEmpty
+    }
+
+    nonisolated private static func runAppleScript(_ source: String) async -> String? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+                process.arguments = ["-e", source]
+
+                let stdout = Pipe()
+                let stderr = Pipe()
+                process.standardOutput = stdout
+                process.standardError = stderr
+
+                do {
+                    try process.run()
+                    process.waitUntilExit()
+                    guard process.terminationStatus == 0 else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    let data = stdout.fileHandleForReading.readDataToEndOfFile()
+                    let text = String(data: data, encoding: .utf8)
+                    continuation.resume(returning: text)
+                } catch {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+}
