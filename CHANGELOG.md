@@ -2,6 +2,11 @@
 
 Short summary of notable changes and bug fixes in **Topnote**.
 
+## [v1.1.0] - 2026-12-19
+
+### Added
+- Interactive click-to-seek and drag-to-scrub progress bar in the mini-player popover with hover thumb and live timestamp preview.
+
 ## [v1.0.1] - 2026-12-19
 
 ### Fixed

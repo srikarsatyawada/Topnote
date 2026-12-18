@@ -23,6 +23,7 @@ public final class SpotifyController {
     private let artworkCache = NSCache<NSURL, NSImage>()
     private var artworkTask: Task<Void, Never>?
     private var progressTask: Task<Void, Never>?
+    private var seekTask: Task<Void, Never>?
     private var distributedObserver: NSObjectProtocol?
     private var terminateObserver: NSObjectProtocol?
     private var launchObserver: NSObjectProtocol?
@@ -95,6 +96,7 @@ public final class SpotifyController {
         }
         artworkTask?.cancel()
         progressTask?.cancel()
+        seekTask?.cancel()
     }
 
     public func refreshFromSpotify() async {
@@ -162,6 +164,34 @@ public final class SpotifyController {
             try? await Task.sleep(for: .milliseconds(150))
             await refreshFromSpotify()
         }
+    }
+
+    public func seek(to seconds: Double) {
+        guard Self.checkSpotifyRunning(), track.durationSeconds > 0 else { return }
+        let clamped = Self.clampSeekPosition(seconds, duration: track.durationSeconds)
+        track.positionSeconds = clamped
+        updateProgressTimer()
+
+        seekTask?.cancel()
+        let script = Self.makeSeekAppleScript(seconds: clamped)
+        seekTask = Task { [weak self] in
+            _ = await Self.runAppleScript(script)
+            guard !Task.isCancelled else { return }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            await self?.refreshFromSpotify()
+        }
+    }
+
+    public nonisolated static func clampSeekPosition(_ seconds: Double, duration: Double) -> Double {
+        guard seconds.isFinite, duration.isFinite, duration > 0 else { return 0 }
+        return min(max(seconds, 0), duration)
+    }
+
+    public nonisolated static func makeSeekAppleScript(seconds: Double) -> String {
+        let safeSeconds = (seconds.isFinite && seconds > 0) ? seconds : 0
+        let formatted = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), safeSeconds)
+        return "tell application \"Spotify\" to set player position to \(formatted)"
     }
 
     public func openSpotify() {

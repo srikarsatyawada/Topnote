@@ -220,3 +220,29 @@ struct MenuBarLabelConfigTests {
         #expect(disabledConfig.needsScroll == false)
     }
 }
+
+@Suite("SpotifyController Seeking")
+struct SpotifySeekTests {
+    @Test("Clamps seek positions safely within track duration")
+    func clampSeekPosition() {
+        #expect(SpotifyController.clampSeekPosition(-15, duration: 200) == 0)
+        #expect(SpotifyController.clampSeekPosition(0, duration: 200) == 0)
+        #expect(SpotifyController.clampSeekPosition(85.5, duration: 200) == 85.5)
+        #expect(SpotifyController.clampSeekPosition(250, duration: 200) == 200)
+        #expect(SpotifyController.clampSeekPosition(.nan, duration: 200) == 0)
+        #expect(SpotifyController.clampSeekPosition(.infinity, duration: 200) == 0)
+        #expect(SpotifyController.clampSeekPosition(30, duration: 0) == 0)
+    }
+
+    @Test("Formats locale-safe Spotify seek AppleScript command")
+    func seekAppleScriptFormatting() {
+        #expect(
+            SpotifyController.makeSeekAppleScript(seconds: 100.25)
+                == "tell application \"Spotify\" to set player position to 100.25"
+        )
+        #expect(
+            SpotifyController.makeSeekAppleScript(seconds: -5)
+                == "tell application \"Spotify\" to set player position to 0.00"
+        )
+    }
+}

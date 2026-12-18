@@ -6,6 +6,9 @@ import SwiftUI
 @Observable
 public final class PopoverUIState {
     public var showPreferences: Bool = false
+    public var isScrubbing: Bool = false
+    public var scrubFraction: Double = 0
+    public var isHoveringProgress: Bool = false
     public init() {}
 }
 
@@ -111,21 +114,83 @@ public struct MiniPlayerPopoverView: View {
         )
     }
 
+    private var displayedProgress: Double {
+        uiState.isScrubbing ? uiState.scrubFraction : spotify.track.progress
+    }
+
+    private var displayedPositionSeconds: Double {
+        if uiState.isScrubbing {
+            return uiState.scrubFraction * spotify.track.durationSeconds
+        }
+        return spotify.track.positionSeconds
+    }
+
     private var progressSection: some View {
-        VStack(spacing: 4) {
+        let isActive = uiState.isHoveringProgress || uiState.isScrubbing
+        let barHeight: CGFloat = isActive ? 6 : 4
+        let thumbSize: CGFloat = 10
+
+        return VStack(spacing: 2) {
             GeometryReader { geo in
+                let width = max(geo.size.width, 1)
+                let filledWidth = width * displayedProgress
+                let thumbX = min(max(filledWidth, thumbSize / 2), max(width - thumbSize / 2, thumbSize / 2))
+
                 ZStack(alignment: .leading) {
+                    Color.clear
+
                     Capsule()
-                        .fill(Color.primary.opacity(0.12))
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(height: barHeight)
+
                     Capsule()
-                        .fill(Color.primary.opacity(0.75))
-                        .frame(width: max(0, geo.size.width * spotify.track.progress))
+                        .fill(Color.primary.opacity(isActive ? 0.9 : 0.75))
+                        .frame(width: max(0, filledWidth), height: barHeight)
+
+                    if isActive {
+                        Circle()
+                            .fill(Color.primary)
+                            .frame(width: thumbSize, height: thumbSize)
+                            .shadow(color: .black.opacity(0.25), radius: 1.5, y: 0.5)
+                            .position(x: thumbX, y: geo.size.height / 2)
+                    }
+                }
+                .contentShape(Rectangle())
+                .animation(.easeOut(duration: 0.12), value: isActive)
+                .gesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                        .onChanged { value in
+                            uiState.isScrubbing = true
+                            uiState.scrubFraction = min(max(value.location.x / width, 0), 1)
+                        }
+                        .onEnded { value in
+                            let finalFraction = min(max(value.location.x / width, 0), 1)
+                            uiState.scrubFraction = finalFraction
+                            let targetSeconds = finalFraction * spotify.track.durationSeconds
+                            spotify.seek(to: targetSeconds)
+                            uiState.isScrubbing = false
+                        }
+                )
+            }
+            .frame(height: 14)
+            .onHover { hovering in
+                uiState.isHoveringProgress = hovering
+                if hovering {
+                    NSCursor.pointingHand.set()
+                } else {
+                    NSCursor.arrow.set()
                 }
             }
-            .frame(height: 4)
+            .onDisappear {
+                if uiState.isHoveringProgress {
+                    uiState.isHoveringProgress = false
+                    NSCursor.arrow.set()
+                }
+                uiState.isScrubbing = false
+            }
 
             HStack {
-                Text(TrackInfo.formatTime(spotify.track.positionSeconds))
+                Text(TrackInfo.formatTime(displayedPositionSeconds))
                 Spacer()
                 Text(TrackInfo.formatTime(spotify.track.durationSeconds))
             }
