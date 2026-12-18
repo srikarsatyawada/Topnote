@@ -9,6 +9,9 @@ Short summary of notable changes and bug fixes in **Topnote**.
 - Added compact volume slider with mute toggle, Shuffle and Repeat buttons, and subtle album-art ambient tint to the mini-player popover.
 - Added right-click on the menu bar track text to Play/Pause directly, plus optional "Show when paused" (dimmed) and animated menu bar equalizer settings.
 
+### Fixed
+- Fixed extra vertical padding in the mini-player popover caused by placing the ambient background `GeometryReader` inside a `ZStack` instead of `.background`.
+
 ## [v1.1.0] - 2026-12-19
 
 ### Added

@@ -34,28 +34,27 @@ public struct MiniPlayerPopoverView: View {
     }
 
     public var body: some View {
-        ZStack {
-            ambientBackgroundView
-
-            VStack(alignment: .leading, spacing: 12) {
-                if !player.track.title.isEmpty {
-                    nowPlayingSection
-                } else {
-                    emptyStateSection
-                }
-
-                Divider()
-
-                footerRow
-
-                if uiState.showPreferences {
-                    Divider()
-                    preferencesSection
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            if !player.track.title.isEmpty {
+                nowPlayingSection
+            } else {
+                emptyStateSection
             }
-            .padding(14)
+
+            Divider()
+
+            footerRow
+
+            if uiState.showPreferences {
+                Divider()
+                preferencesSection
+            }
         }
+        .padding(14)
         .frame(width: 296)
+        .background {
+            ambientBackgroundView
+        }
         .clipped()
     }
 
