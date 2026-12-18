@@ -29,6 +29,6 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Topnote needs permission to communicate with Spotify to display the current track, album artwork, and playback controls in your menu bar.</string>
+    <string>Topnote needs permission to communicate with Spotify and Apple Music to display the current track, album artwork, and playback controls in your menu bar.</string>
 </dict>
 </plist>

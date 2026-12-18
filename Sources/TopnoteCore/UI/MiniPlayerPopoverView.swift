@@ -16,18 +16,18 @@ public final class PopoverUIState {
 }
 
 public struct MiniPlayerPopoverView: View {
-    @Bindable var spotify: SpotifyController
+    @Bindable var player: MusicPlayerController
     @Bindable var preferences: PreferencesStore
     @Bindable var uiState: PopoverUIState
     let onQuit: () -> Void
 
     public init(
-        spotify: SpotifyController,
+        player: MusicPlayerController,
         preferences: PreferencesStore,
         uiState: PopoverUIState = PopoverUIState(),
         onQuit: @escaping () -> Void
     ) {
-        self.spotify = spotify
+        self.player = player
         self.preferences = preferences
         self.uiState = uiState
         self.onQuit = onQuit
@@ -38,7 +38,7 @@ public struct MiniPlayerPopoverView: View {
             ambientBackgroundView
 
             VStack(alignment: .leading, spacing: 12) {
-                if !spotify.track.title.isEmpty {
+                if !player.track.title.isEmpty {
                     nowPlayingSection
                 } else {
                     emptyStateSection
@@ -61,7 +61,7 @@ public struct MiniPlayerPopoverView: View {
 
     @ViewBuilder
     private var ambientBackgroundView: some View {
-        if let image = spotify.artwork {
+        if let image = player.artwork {
             GeometryReader { geo in
                 Image(nsImage: image)
                     .resizable()
@@ -80,7 +80,7 @@ public struct MiniPlayerPopoverView: View {
                     )
             }
             .allowsHitTesting(false)
-            .animation(.easeInOut(duration: 0.45), value: spotify.track.id)
+            .animation(.easeInOut(duration: 0.45), value: player.track.id)
         }
     }
 
@@ -90,20 +90,20 @@ public struct MiniPlayerPopoverView: View {
                 artworkView
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(spotify.track.title)
+                    Text(player.track.title)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
 
-                    if !spotify.track.artist.isEmpty {
-                        Text(spotify.track.artist)
+                    if !player.track.artist.isEmpty {
+                        Text(player.track.artist)
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
 
-                    if !spotify.track.album.isEmpty {
-                        Text(spotify.track.album)
+                    if !player.track.album.isEmpty {
+                        Text(player.track.album)
                             .font(.system(size: 11))
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
@@ -112,7 +112,7 @@ public struct MiniPlayerPopoverView: View {
                 Spacer(minLength: 0)
             }
 
-            if spotify.track.durationSeconds > 0 {
+            if player.track.durationSeconds > 0 {
                 progressSection
             }
 
@@ -124,7 +124,7 @@ public struct MiniPlayerPopoverView: View {
 
     private var artworkView: some View {
         Group {
-            if let image = spotify.artwork {
+            if let image = player.artwork {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
@@ -150,14 +150,14 @@ public struct MiniPlayerPopoverView: View {
     }
 
     private var displayedProgress: Double {
-        uiState.isScrubbing ? uiState.scrubFraction : spotify.track.progress
+        uiState.isScrubbing ? uiState.scrubFraction : player.track.progress
     }
 
     private var displayedPositionSeconds: Double {
         if uiState.isScrubbing {
-            return uiState.scrubFraction * spotify.track.durationSeconds
+            return uiState.scrubFraction * player.track.durationSeconds
         }
-        return spotify.track.positionSeconds
+        return player.track.positionSeconds
     }
 
     private var progressSection: some View {
@@ -201,8 +201,8 @@ public struct MiniPlayerPopoverView: View {
                         .onEnded { value in
                             let finalFraction = min(max(value.location.x / width, 0), 1)
                             uiState.scrubFraction = finalFraction
-                            let targetSeconds = finalFraction * spotify.track.durationSeconds
-                            spotify.seek(to: targetSeconds)
+                            let targetSeconds = finalFraction * player.track.durationSeconds
+                            player.seek(to: targetSeconds)
                             uiState.isScrubbing = false
                         }
                 )
@@ -227,7 +227,7 @@ public struct MiniPlayerPopoverView: View {
             HStack {
                 Text(TrackInfo.formatTime(displayedPositionSeconds))
                 Spacer()
-                Text(TrackInfo.formatTime(spotify.track.durationSeconds))
+                Text(TrackInfo.formatTime(player.track.durationSeconds))
             }
             .font(.system(size: 10, design: .monospaced))
             .foregroundStyle(.secondary)
@@ -237,26 +237,26 @@ public struct MiniPlayerPopoverView: View {
     private var controlsRow: some View {
         HStack(spacing: 14) {
             Button {
-                spotify.toggleShuffle()
+                player.toggleShuffle()
             } label: {
                 VStack(spacing: 2) {
                     Image(systemName: "shuffle")
-                        .font(.system(size: 12, weight: spotify.isShuffling ? .semibold : .regular))
-                        .foregroundStyle(spotify.isShuffling ? Color.accentColor : .secondary)
+                        .font(.system(size: 12, weight: player.isShuffling ? .semibold : .regular))
+                        .foregroundStyle(player.isShuffling ? Color.accentColor : .secondary)
                     Circle()
-                        .fill(spotify.isShuffling ? Color.accentColor : Color.clear)
+                        .fill(player.isShuffling ? Color.accentColor : Color.clear)
                         .frame(width: 3, height: 3)
                 }
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(spotify.isShuffling ? "Shuffle: On" : "Shuffle: Off")
+            .help(player.isShuffling ? "Shuffle: On" : "Shuffle: Off")
 
             Spacer(minLength: 0)
 
             Button {
-                spotify.previousTrack()
+                player.previousTrack()
             } label: {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 15))
@@ -266,18 +266,18 @@ public struct MiniPlayerPopoverView: View {
             .help("Previous Track")
 
             Button {
-                spotify.togglePlayPause()
+                player.togglePlayPause()
             } label: {
-                Image(systemName: spotify.track.state == .playing ? "pause.fill" : "play.fill")
+                Image(systemName: player.track.state == .playing ? "pause.fill" : "play.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .frame(width: 34, height: 34)
                     .background(Color.primary.opacity(0.12), in: Circle())
             }
             .buttonStyle(.plain)
-            .help(spotify.track.state == .playing ? "Pause" : "Play")
+            .help(player.track.state == .playing ? "Pause" : "Play")
 
             Button {
-                spotify.nextTrack()
+                player.nextTrack()
             } label: {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 15))
@@ -289,21 +289,21 @@ public struct MiniPlayerPopoverView: View {
             Spacer(minLength: 0)
 
             Button {
-                spotify.cycleRepeat()
+                player.cycleRepeat()
             } label: {
                 VStack(spacing: 2) {
-                    Image(systemName: spotify.repeatMode.symbolName)
-                        .font(.system(size: 12, weight: spotify.repeatMode.isActive ? .semibold : .regular))
-                        .foregroundStyle(spotify.repeatMode.isActive ? Color.accentColor : .secondary)
+                    Image(systemName: player.repeatMode.symbolName)
+                        .font(.system(size: 12, weight: player.repeatMode.isActive ? .semibold : .regular))
+                        .foregroundStyle(player.repeatMode.isActive ? Color.accentColor : .secondary)
                     Circle()
-                        .fill(spotify.repeatMode.isActive ? Color.accentColor : Color.clear)
+                        .fill(player.repeatMode.isActive ? Color.accentColor : Color.clear)
                         .frame(width: 3, height: 3)
                 }
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(spotify.repeatMode.helpText)
+            .help(player.repeatMode.helpText)
         }
     }
 
@@ -311,7 +311,7 @@ public struct MiniPlayerPopoverView: View {
         if uiState.isDraggingVolume {
             return uiState.volumeDragFraction
         }
-        return min(max(spotify.volume / 100.0, 0), 1)
+        return min(max(player.volume / 100.0, 0), 1)
     }
 
     private var volumeSymbolName: String {
@@ -334,7 +334,7 @@ public struct MiniPlayerPopoverView: View {
 
         return HStack(spacing: 8) {
             Button {
-                spotify.toggleMute()
+                player.toggleMute()
             } label: {
                 Image(systemName: volumeSymbolName)
                     .font(.system(size: 11))
@@ -377,12 +377,12 @@ public struct MiniPlayerPopoverView: View {
                             let fraction = min(max(value.location.x / width, 0), 1)
                             uiState.isDraggingVolume = true
                             uiState.volumeDragFraction = fraction
-                            spotify.setVolume(fraction * 100.0)
+                            player.setVolume(fraction * 100.0)
                         }
                         .onEnded { value in
                             let fraction = min(max(value.location.x / width, 0), 1)
                             uiState.volumeDragFraction = fraction
-                            spotify.setVolume(fraction * 100.0)
+                            player.setVolume(fraction * 100.0)
                             uiState.isDraggingVolume = false
                         }
                 )
@@ -411,6 +411,17 @@ public struct MiniPlayerPopoverView: View {
         }
     }
 
+    private var emptyStateSubtitle: String {
+        switch preferences.playerSource {
+        case .auto:
+            return "Start playing a track in Spotify or Apple Music to show it in your menu bar."
+        case .spotifyOnly:
+            return "Start playing a track in Spotify to show it in your menu bar."
+        case .appleMusicOnly:
+            return "Start playing a track in Apple Music to show it in your menu bar."
+        }
+    }
+
     private var emptyStateSection: some View {
         HStack(spacing: 10) {
             Image(systemName: "music.note.list")
@@ -419,7 +430,7 @@ public struct MiniPlayerPopoverView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Nothing Playing")
                     .font(.system(size: 13, weight: .semibold))
-                Text("Start playing a track in Spotify to show it in your menu bar.")
+                Text(emptyStateSubtitle)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -430,9 +441,9 @@ public struct MiniPlayerPopoverView: View {
     private var footerRow: some View {
         HStack(spacing: 10) {
             Button {
-                spotify.openSpotify()
+                player.openActivePlayer()
             } label: {
-                Label("Spotify", systemImage: "arrow.up.forward.app")
+                Label(player.activeSource.displayName, systemImage: "arrow.up.forward.app")
                     .font(.system(size: 11.5))
             }
             .buttonStyle(.borderless)
@@ -462,6 +473,21 @@ public struct MiniPlayerPopoverView: View {
 
     private var preferencesSection: some View {
         VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Player")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Picker("", selection: $preferences.playerSource) {
+                    ForEach(PlayerSourcePreference.allCases) { source in
+                        Text(source.label).tag(source)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .controlSize(.small)
+            }
+
             HStack {
                 Text("Format")
                     .font(.system(size: 11.5))

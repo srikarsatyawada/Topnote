@@ -15,6 +15,7 @@ public final class PreferencesStore {
         static let enableMarquee = "topnote.enableMarquee"
         static let showWhenPaused = "topnote.showWhenPaused"
         static let showEqualizer = "topnote.showEqualizer"
+        static let playerSource = "topnote.playerSource"
     }
 
     private let defaults: UserDefaults
@@ -54,6 +55,12 @@ public final class PreferencesStore {
         }
     }
 
+    public var playerSource: PlayerSourcePreference {
+        didSet {
+            defaults.set(playerSource.rawValue, forKey: Keys.playerSource)
+        }
+    }
+
     public var launchAtLogin: Bool = false
     public var launchAtLoginError: String?
 
@@ -86,6 +93,13 @@ public final class PreferencesStore {
             self.showEqualizer = defaults.bool(forKey: Keys.showEqualizer)
         } else {
             self.showEqualizer = false
+        }
+
+        if let rawSource = defaults.string(forKey: Keys.playerSource),
+           let parsedSource = PlayerSourcePreference(rawValue: rawSource) {
+            self.playerSource = parsedSource
+        } else {
+            self.playerSource = .auto
         }
 
         if Bundle.main.bundleURL.pathExtension == "app" {

@@ -5,6 +5,7 @@ Short summary of notable changes and bug fixes in **Topnote**.
 ## [Unreleased]
 
 ### Added
+- Added Apple Music multi-player support alongside Spotify with automatic active-player switching, a Player source setting (Auto / Spotify only / Apple Music only), and strictly local artwork loading.
 - Added compact volume slider with mute toggle, Shuffle and Repeat buttons, and subtle album-art ambient tint to the mini-player popover.
 - Added right-click on the menu bar track text to Play/Pause directly, plus optional "Show when paused" (dimmed) and animated menu bar equalizer settings.
 

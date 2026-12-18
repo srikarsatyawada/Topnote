@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor
 public final class StatusBarController: NSObject, NSPopoverDelegate {
-    private let spotify: SpotifyController
+    private let player: MusicPlayerController
     private let preferences: PreferencesStore
     private let statusItem: NSStatusItem
     private let popover: NSPopover
@@ -13,14 +13,15 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     private var globalClickMonitor: Any?
     private var temporarilyVisible: Bool = false
 
-    public init(spotify: SpotifyController, preferences: PreferencesStore) {
-        self.spotify = spotify
+    public init(player: MusicPlayerController, preferences: PreferencesStore) {
+        self.player = player
         self.preferences = preferences
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.popover = NSPopover()
 
         super.init()
 
+        player.sourcePreference = preferences.playerSource
         configureStatusItem()
         configurePopover()
         updateStatusBar()
@@ -69,7 +70,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.delegate = self
 
         let contentView = MiniPlayerPopoverView(
-            spotify: spotify,
+            player: player,
             preferences: preferences,
             onQuit: { NSApp.terminate(nil) }
         )
@@ -78,16 +79,20 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func observeState() {
         withObservationTracking {
-            _ = spotify.track
-            _ = spotify.isPopoverOpen
+            _ = player.track
+            _ = player.isPopoverOpen
             _ = preferences.maxWidth
             _ = preferences.displayFormat
             _ = preferences.enableMarquee
             _ = preferences.showWhenPaused
             _ = preferences.showEqualizer
+            _ = preferences.playerSource
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if self.player.sourcePreference != self.preferences.playerSource {
+                    self.player.sourcePreference = self.preferences.playerSource
+                }
                 self.updateStatusBar()
                 self.observeState()
             }
@@ -95,19 +100,19 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     private func updateStatusBar() {
-        let shouldShow = spotify.shouldShowInMenuBar(showWhenPaused: preferences.showWhenPaused)
+        let shouldShow = player.shouldShowInMenuBar(showWhenPaused: preferences.showWhenPaused)
             || popover.isShown
             || temporarilyVisible
         statusItem.isVisible = shouldShow
 
         guard shouldShow else { return }
 
-        let formattedText = spotify.track.formattedMenuBarText(format: preferences.displayFormat)
+        let formattedText = player.track.formattedMenuBarText(format: preferences.displayFormat)
         let hasTrack = !formattedText.isEmpty
         let displayText = hasTrack ? formattedText : "Topnote"
         let showEq = preferences.showEqualizer && hasTrack
-        let isPlaying = spotify.track.state == .playing
-        let isDimmed = hasTrack && spotify.track.state == .paused
+        let isPlaying = player.track.state == .playing
+        let isDimmed = hasTrack && player.track.state == .paused
         let maxW = CGFloat(preferences.maxWidth)
         let textWidth = MenuBarTextMetrics.measuredWidth(for: displayText)
         let accessoryWidth = showEq ? MenuBarTextMetrics.equalizerSlotWidth : 0
@@ -133,7 +138,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     @objc private func handleStatusBarClick(_ sender: AnyObject?) {
         if let event = NSApp.currentEvent,
            event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
-            spotify.togglePlayPause()
+            player.togglePlayPause()
             return
         }
 
@@ -148,7 +153,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         guard let button = statusItem.button else { return }
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        spotify.isPopoverOpen = true
+        player.isPopoverOpen = true
         installGlobalClickMonitor()
     }
 
@@ -157,7 +162,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     public func popoverDidClose(_ notification: Notification) {
-        spotify.isPopoverOpen = false
+        player.isPopoverOpen = false
         temporarilyVisible = false
         removeGlobalClickMonitor()
         updateStatusBar()

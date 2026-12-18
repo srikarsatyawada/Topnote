@@ -4,17 +4,17 @@ import TopnoteCore
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = PreferencesStore()
-    private let spotify = SpotifyController()
+    private lazy var player = MusicPlayerController(sourcePreference: preferences.playerSource)
     private var statusBarController: StatusBarController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        statusBarController = StatusBarController(spotify: spotify, preferences: preferences)
-        spotify.start()
+        statusBarController = StatusBarController(player: player, preferences: preferences)
+        player.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        spotify.stop()
+        player.stop()
         statusBarController?.shutdown()
     }
 

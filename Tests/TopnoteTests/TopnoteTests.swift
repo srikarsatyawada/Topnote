@@ -201,6 +201,7 @@ struct PreferencesStoreTests {
         #expect(store.enableMarquee == true)
         #expect(store.showWhenPaused == false)
         #expect(store.showEqualizer == false)
+        #expect(store.playerSource == .auto)
 
         store.maxWidth = 999
         #expect(store.maxWidth == PreferencesStore.maxWidthLimit)
@@ -213,6 +214,7 @@ struct PreferencesStoreTests {
         store.enableMarquee = false
         store.showWhenPaused = true
         store.showEqualizer = true
+        store.playerSource = .appleMusicOnly
 
         let reloaded = PreferencesStore(defaults: defaults)
         #expect(reloaded.maxWidth == 210)
@@ -220,6 +222,7 @@ struct PreferencesStoreTests {
         #expect(reloaded.enableMarquee == false)
         #expect(reloaded.showWhenPaused == true)
         #expect(reloaded.showEqualizer == true)
+        #expect(reloaded.playerSource == .appleMusicOnly)
     }
 }
 
@@ -311,6 +314,161 @@ struct SpotifySeekTests {
         #expect(
             SpotifyController.makeRepeatAppleScript(enabled: false)
                 == "tell application \"Spotify\" to set repeating to false"
+        )
+    }
+}
+
+@Suite("AppleMusicParser & Multi-Player Selection")
+struct MultiPlayerTests {
+    @Test("Parses Apple Music AppleScript snapshot with seconds duration and repeat modes")
+    func parseAppleMusicSnapshot() {
+        let sep = AppleMusicParser.fieldSeparator
+        let raw = [
+            "playing",
+            "A1B2C3D4",
+            "Get Lucky",
+            "Daft Punk",
+            "Random Access Memories",
+            "369.6",
+            "92.25",
+            "85",
+            "true",
+            "one"
+        ].joined(separator: sep)
+
+        let snapshot = AppleMusicParser.parseAppleScriptSnapshot(raw)
+        #expect(snapshot != nil)
+        #expect(snapshot?.track.id == "A1B2C3D4")
+        #expect(snapshot?.track.title == "Get Lucky")
+        #expect(snapshot?.track.artist == "Daft Punk")
+        #expect(snapshot?.track.album == "Random Access Memories")
+        #expect(snapshot?.track.durationSeconds == 369.6)
+        #expect(snapshot?.track.positionSeconds == 92.25)
+        #expect(snapshot?.volume == 85)
+        #expect(snapshot?.isShuffling == true)
+        #expect(snapshot?.repeatMode == .one)
+    }
+
+    @Test("Parses Apple Music DistributedNotificationCenter payload")
+    func parseAppleMusicNotification() {
+        let userInfo: [AnyHashable: Any] = [
+            "Player State": "Playing",
+            "PersistentID": NSNumber(value: 987654321),
+            "Name": "Instant Crush",
+            "Artist": "Daft Punk",
+            "Album": "Random Access Memories",
+            "Total Time": NSNumber(value: 337_000)
+        ]
+
+        let track = AppleMusicParser.parseNotificationUserInfo(userInfo, existingTrack: .empty)
+        #expect(track.state == .playing)
+        #expect(track.id == "987654321")
+        #expect(track.title == "Instant Crush")
+        #expect(track.durationSeconds == 337.0)
+    }
+
+    @Test("Selects active player source based on playback state, recency, and preference")
+    func activeSourceSelection() {
+        let now = Date()
+        let earlier = now.addingTimeInterval(-30)
+
+        let spotifyPlaying = SourcePlaybackState(
+            track: TrackInfo(
+                id: "sp1",
+                title: "Spotify Track",
+                artist: "Artist",
+                album: "Album",
+                artworkURL: nil,
+                durationSeconds: 180,
+                positionSeconds: 10,
+                state: .playing
+            ),
+            isRunning: true,
+            lastUpdated: earlier
+        )
+        let applePlaying = SourcePlaybackState(
+            track: TrackInfo(
+                id: "am1",
+                title: "Apple Track",
+                artist: "Artist",
+                album: "Album",
+                artworkURL: nil,
+                durationSeconds: 180,
+                positionSeconds: 10,
+                state: .playing
+            ),
+            isRunning: true,
+            lastUpdated: now
+        )
+        let applePaused = SourcePlaybackState(
+            track: TrackInfo(
+                id: "am1",
+                title: "Apple Track",
+                artist: "Artist",
+                album: "Album",
+                artworkURL: nil,
+                durationSeconds: 180,
+                positionSeconds: 10,
+                state: .paused
+            ),
+            isRunning: true,
+            lastUpdated: now
+        )
+
+        #expect(
+            MusicPlayerController.selectActiveSource(
+                spotify: spotifyPlaying,
+                appleMusic: applePlaying,
+                preference: .auto
+            ) == .appleMusic
+        )
+        #expect(
+            MusicPlayerController.selectActiveSource(
+                spotify: spotifyPlaying,
+                appleMusic: applePaused,
+                preference: .auto
+            ) == .spotify
+        )
+        #expect(
+            MusicPlayerController.selectActiveSource(
+                spotify: spotifyPlaying,
+                appleMusic: applePlaying,
+                preference: .spotifyOnly
+            ) == .spotify
+        )
+        #expect(
+            MusicPlayerController.selectActiveSource(
+                spotify: spotifyPlaying,
+                appleMusic: applePaused,
+                preference: .appleMusicOnly
+            ) == .appleMusic
+        )
+    }
+
+    @Test("Generates Apple Music and Spotify repeat, shuffle, volume, and seek AppleScripts")
+    func multiPlayerScripts() {
+        #expect(MusicPlayerController.nextRepeatMode(current: .off, source: .appleMusic) == .all)
+        #expect(MusicPlayerController.nextRepeatMode(current: .all, source: .appleMusic) == .one)
+        #expect(MusicPlayerController.nextRepeatMode(current: .one, source: .appleMusic) == .off)
+
+        #expect(MusicPlayerController.nextRepeatMode(current: .off, source: .spotify) == .all)
+        #expect(MusicPlayerController.nextRepeatMode(current: .all, source: .spotify) == .off)
+
+        #expect(
+            MusicPlayerController.makeShuffleAppleScript(source: .appleMusic, enabled: true)
+                == "tell application \"Music\" to set shuffle enabled to true"
+        )
+        #expect(
+            MusicPlayerController.makeRepeatAppleScript(source: .appleMusic, mode: .one)
+                == "tell application \"Music\" to set song repeat to one"
+        )
+        #expect(
+            MusicPlayerController.makeVolumeAppleScript(source: .appleMusic, volume: 42)
+                == "tell application \"Music\" to set sound volume to 42"
+        )
+        #expect(
+            MusicPlayerController.makeSeekAppleScript(source: .appleMusic, seconds: 75.5)
+                == "tell application \"Music\" to set player position to 75.50"
         )
     }
 }

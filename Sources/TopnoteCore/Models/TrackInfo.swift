@@ -17,6 +17,70 @@ public enum PlaybackState: String, Sendable, Equatable {
     }
 }
 
+public enum MusicSource: String, CaseIterable, Identifiable, Sendable {
+    case spotify
+    case appleMusic = "apple_music"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .spotify:
+            return "Spotify"
+        case .appleMusic:
+            return "Music"
+        }
+    }
+
+    public var bundleID: String {
+        switch self {
+        case .spotify:
+            return "com.spotify.client"
+        case .appleMusic:
+            return "com.apple.Music"
+        }
+    }
+
+    public var appleScriptAppName: String {
+        switch self {
+        case .spotify:
+            return "Spotify"
+        case .appleMusic:
+            return "Music"
+        }
+    }
+}
+
+public enum PlayerSourcePreference: String, CaseIterable, Identifiable, Sendable {
+    case auto
+    case spotifyOnly = "spotify_only"
+    case appleMusicOnly = "apple_music_only"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .auto:
+            return "Auto"
+        case .spotifyOnly:
+            return "Spotify only"
+        case .appleMusicOnly:
+            return "Apple Music only"
+        }
+    }
+
+    public func allows(_ source: MusicSource) -> Bool {
+        switch self {
+        case .auto:
+            return true
+        case .spotifyOnly:
+            return source == .spotify
+        case .appleMusicOnly:
+            return source == .appleMusic
+        }
+    }
+}
+
 public enum RepeatMode: String, Sendable, Equatable {
     case off
     case all
@@ -308,6 +372,151 @@ public enum SpotifyParser {
             artist: artist,
             album: album,
             artworkURL: artworkURL,
+            durationSeconds: max(durationSeconds, 0),
+            positionSeconds: max(positionSeconds, 0),
+            state: state
+        )
+    }
+}
+
+public struct AppleMusicNotificationPayload: Sendable {
+    public let playerState: String?
+    public let persistentID: String?
+    public let name: String?
+    public let artist: String?
+    public let album: String?
+    public let totalTimeMs: Double?
+
+    public init(userInfo: [AnyHashable: Any]) {
+        self.playerState = userInfo["Player State"] as? String
+        if let strID = userInfo["PersistentID"] as? String {
+            self.persistentID = strID
+        } else if let numID = userInfo["PersistentID"] as? NSNumber {
+            self.persistentID = numID.stringValue
+        } else {
+            self.persistentID = nil
+        }
+        self.name = userInfo["Name"] as? String
+        self.artist = userInfo["Artist"] as? String
+        self.album = userInfo["Album"] as? String
+        self.totalTimeMs = (userInfo["Total Time"] as? NSNumber)?.doubleValue
+    }
+}
+
+public enum AppleMusicParser {
+    public static let fieldSeparator = "\u{001F}"
+
+    /// Parses the delimited output returned by our Apple Music AppleScript query:
+    /// `state␟persistentID␟title␟artist␟album␟durationSec␟positionSec␟volume␟shuffling␟repeatMode`
+    public static func parseAppleScriptSnapshot(_ output: String) -> SpotifyPlaybackSnapshot? {
+        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let parts = trimmed.components(separatedBy: fieldSeparator)
+        guard parts.count >= 7 else { return nil }
+
+        let state = PlaybackState(spotifyState: parts[0])
+        var volume: Double?
+        var isShuffling: Bool?
+        var repeatMode: RepeatMode?
+
+        if parts.count >= 10 {
+            if let rawVol = Double(parts[7].trimmingCharacters(in: .whitespacesAndNewlines)), rawVol.isFinite {
+                volume = min(max(rawVol, 0), 100)
+            }
+            let shuffleStr = parts[8].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if shuffleStr == "true" || shuffleStr == "false" {
+                isShuffling = (shuffleStr == "true")
+            }
+            let repeatStr = parts[9].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            switch repeatStr {
+            case "all":
+                repeatMode = .all
+            case "one":
+                repeatMode = .one
+            case "off":
+                repeatMode = .off
+            default:
+                break
+            }
+        }
+
+        if state == .stopped {
+            return SpotifyPlaybackSnapshot(
+                track: .empty,
+                volume: volume,
+                isShuffling: isShuffling,
+                repeatMode: repeatMode
+            )
+        }
+
+        let id = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = parts[2].trimmingCharacters(in: .whitespacesAndNewlines)
+        let artist = parts[3].trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = parts[4].trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Apple Music AppleScript returns duration and player position in seconds.
+        let durationSeconds = Double(parts[5].trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        let positionSeconds = Double(parts[6].trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+
+        let track = TrackInfo(
+            id: id.isEmpty ? "\(title)-\(artist)" : id,
+            title: title,
+            artist: artist,
+            album: album,
+            artworkURL: nil,
+            durationSeconds: max(durationSeconds, 0),
+            positionSeconds: max(positionSeconds, 0),
+            state: state
+        )
+
+        return SpotifyPlaybackSnapshot(
+            track: track,
+            volume: volume,
+            isShuffling: isShuffling,
+            repeatMode: repeatMode
+        )
+    }
+
+    /// Parses `userInfo` from Apple Music's `com.apple.Music.playerInfo` distributed notification.
+    public static func parseNotificationUserInfo(
+        _ userInfo: [AnyHashable: Any],
+        existingTrack: TrackInfo
+    ) -> TrackInfo {
+        parseNotificationPayload(AppleMusicNotificationPayload(userInfo: userInfo), existingTrack: existingTrack)
+    }
+
+    public static func parseNotificationPayload(
+        _ payload: AppleMusicNotificationPayload,
+        existingTrack: TrackInfo
+    ) -> TrackInfo {
+        let rawState = payload.playerState ?? "Stopped"
+        let state = PlaybackState(spotifyState: rawState)
+        if state == .stopped {
+            return .empty
+        }
+
+        let title = payload.name ?? existingTrack.title
+        let artist = payload.artist ?? existingTrack.artist
+        let album = payload.album ?? existingTrack.album
+        let fallbackID = title.isEmpty ? existingTrack.id : "\(title)-\(artist)"
+        let id = payload.persistentID ?? fallbackID
+
+        let durationSeconds: Double
+        if let totalMs = payload.totalTimeMs {
+            durationSeconds = totalMs > 10_000 ? totalMs / 1000.0 : totalMs
+        } else {
+            durationSeconds = existingTrack.durationSeconds
+        }
+
+        let positionSeconds = (id == existingTrack.id) ? existingTrack.positionSeconds : 0
+
+        return TrackInfo(
+            id: id,
+            title: title,
+            artist: artist,
+            album: album,
+            artworkURL: nil,
             durationSeconds: max(durationSeconds, 0),
             positionSeconds: max(positionSeconds, 0),
             state: state
