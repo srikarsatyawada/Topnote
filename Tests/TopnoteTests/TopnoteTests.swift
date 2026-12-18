@@ -62,8 +62,11 @@ struct TrackInfoTests {
 
         #expect(playing.shouldShowInMenuBar == true)
         #expect(paused.shouldShowInMenuBar == false)
+        #expect(paused.shouldShowInMenuBar(showWhenPaused: true) == true)
         #expect(stopped.shouldShowInMenuBar == false)
+        #expect(stopped.shouldShowInMenuBar(showWhenPaused: true) == false)
         #expect(emptyTitle.shouldShowInMenuBar == false)
+        #expect(emptyTitle.shouldShowInMenuBar(showWhenPaused: true) == false)
     }
 
     @Test("Formats elapsed and duration timestamps")
@@ -110,6 +113,31 @@ struct SpotifyParserTests {
         let raw = ["stopped", "", "", "", "", "", "0", "0"].joined(separator: sep)
         let parsed = SpotifyParser.parseAppleScriptOutput(raw)
         #expect(parsed == .empty)
+    }
+
+    @Test("Parses extended AppleScript snapshot with volume, shuffle, and repeat")
+    func parseAppleScriptSnapshot() {
+        let sep = SpotifyParser.fieldSeparator
+        let raw = [
+            "playing",
+            "spotify:track:xyz",
+            "Midnight City",
+            "M83",
+            "Hurry Up, We're Dreaming",
+            "https://i.scdn.co/image/test",
+            "243000",
+            "60.0",
+            "72",
+            "true",
+            "true"
+        ].joined(separator: sep)
+
+        let snapshot = SpotifyParser.parseAppleScriptSnapshot(raw)
+        #expect(snapshot != nil)
+        #expect(snapshot?.track.title == "Midnight City")
+        #expect(snapshot?.volume == 72)
+        #expect(snapshot?.isShuffling == true)
+        #expect(snapshot?.repeatMode == .all)
     }
 
     @Test("Parses DistributedNotificationCenter payload and preserves artwork for same track")
@@ -171,6 +199,8 @@ struct PreferencesStoreTests {
         #expect(store.maxWidth == PreferencesStore.defaultMaxWidth)
         #expect(store.displayFormat == .songArtist)
         #expect(store.enableMarquee == true)
+        #expect(store.showWhenPaused == false)
+        #expect(store.showEqualizer == false)
 
         store.maxWidth = 999
         #expect(store.maxWidth == PreferencesStore.maxWidthLimit)
@@ -181,11 +211,15 @@ struct PreferencesStoreTests {
         store.maxWidth = 210
         store.displayFormat = .artistSong
         store.enableMarquee = false
+        store.showWhenPaused = true
+        store.showEqualizer = true
 
         let reloaded = PreferencesStore(defaults: defaults)
         #expect(reloaded.maxWidth == 210)
         #expect(reloaded.displayFormat == .artistSong)
         #expect(reloaded.enableMarquee == false)
+        #expect(reloaded.showWhenPaused == true)
+        #expect(reloaded.showEqualizer == true)
     }
 }
 
@@ -218,6 +252,19 @@ struct MenuBarLabelConfigTests {
             enableMarquee: false
         )
         #expect(disabledConfig.needsScroll == false)
+
+        let pausedConfig = MenuBarLabelConfig(
+            text: "A Very Long Track Title – Some Artist Name",
+            measuredTextWidth: 260,
+            maxWidth: 160,
+            enableMarquee: true,
+            showEqualizer: true,
+            isPlaying: false,
+            isDimmed: true
+        )
+        #expect(pausedConfig.needsScroll == false)
+        #expect(pausedConfig.leadingAccessoryWidth == MenuBarTextMetrics.equalizerSlotWidth)
+        #expect(pausedConfig.contentWidth == 160 - MenuBarTextMetrics.horizontalPadding - MenuBarTextMetrics.equalizerSlotWidth)
     }
 }
 
@@ -243,6 +290,27 @@ struct SpotifySeekTests {
         #expect(
             SpotifyController.makeSeekAppleScript(seconds: -5)
                 == "tell application \"Spotify\" to set player position to 0.00"
+        )
+    }
+
+    @Test("Clamps volume and formats volume, shuffle, and repeat AppleScripts")
+    func playbackControlScripts() {
+        #expect(SpotifyController.clampVolume(-10) == 0)
+        #expect(SpotifyController.clampVolume(54.6) == 55)
+        #expect(SpotifyController.clampVolume(150) == 100)
+        #expect(SpotifyController.clampVolume(.nan) == 0)
+
+        #expect(
+            SpotifyController.makeVolumeAppleScript(volume: 64.4)
+                == "tell application \"Spotify\" to set sound volume to 64"
+        )
+        #expect(
+            SpotifyController.makeShuffleAppleScript(enabled: true)
+                == "tell application \"Spotify\" to set shuffling to true"
+        )
+        #expect(
+            SpotifyController.makeRepeatAppleScript(enabled: false)
+                == "tell application \"Spotify\" to set repeating to false"
         )
     }
 }

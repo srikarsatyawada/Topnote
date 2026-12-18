@@ -83,6 +83,8 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             _ = preferences.maxWidth
             _ = preferences.displayFormat
             _ = preferences.enableMarquee
+            _ = preferences.showWhenPaused
+            _ = preferences.showEqualizer
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -93,23 +95,33 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     private func updateStatusBar() {
-        let shouldShow = spotify.shouldShowInMenuBar || popover.isShown || temporarilyVisible
+        let shouldShow = spotify.shouldShowInMenuBar(showWhenPaused: preferences.showWhenPaused)
+            || popover.isShown
+            || temporarilyVisible
         statusItem.isVisible = shouldShow
 
         guard shouldShow else { return }
 
         let formattedText = spotify.track.formattedMenuBarText(format: preferences.displayFormat)
-        let displayText = formattedText.isEmpty ? "Topnote" : formattedText
+        let hasTrack = !formattedText.isEmpty
+        let displayText = hasTrack ? formattedText : "Topnote"
+        let showEq = preferences.showEqualizer && hasTrack
+        let isPlaying = spotify.track.state == .playing
+        let isDimmed = hasTrack && spotify.track.state == .paused
         let maxW = CGFloat(preferences.maxWidth)
         let textWidth = MenuBarTextMetrics.measuredWidth(for: displayText)
-        let intrinsicWidth = textWidth + MenuBarTextMetrics.horizontalPadding
+        let accessoryWidth = showEq ? MenuBarTextMetrics.equalizerSlotWidth : 0
+        let intrinsicWidth = textWidth + MenuBarTextMetrics.horizontalPadding + accessoryWidth
         let clampedWidth = min(max(intrinsicWidth, 40), maxW)
 
         let newConfig = MenuBarLabelConfig(
             text: displayText,
             measuredTextWidth: textWidth,
             maxWidth: clampedWidth,
-            enableMarquee: preferences.enableMarquee
+            enableMarquee: preferences.enableMarquee,
+            showEqualizer: showEq,
+            isPlaying: isPlaying,
+            isDimmed: isDimmed
         )
 
         guard newConfig != currentLabelConfig else { return }
@@ -119,6 +131,12 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func handleStatusBarClick(_ sender: AnyObject?) {
+        if let event = NSApp.currentEvent,
+           event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
+            spotify.togglePlayPause()
+            return
+        }
+
         if popover.isShown {
             closePopover()
         } else {

@@ -13,6 +13,8 @@ public final class PreferencesStore {
         static let maxWidth = "topnote.maxWidth"
         static let displayFormat = "topnote.displayFormat"
         static let enableMarquee = "topnote.enableMarquee"
+        static let showWhenPaused = "topnote.showWhenPaused"
+        static let showEqualizer = "topnote.showEqualizer"
     }
 
     private let defaults: UserDefaults
@@ -40,6 +42,18 @@ public final class PreferencesStore {
         }
     }
 
+    public var showWhenPaused: Bool {
+        didSet {
+            defaults.set(showWhenPaused, forKey: Keys.showWhenPaused)
+        }
+    }
+
+    public var showEqualizer: Bool {
+        didSet {
+            defaults.set(showEqualizer, forKey: Keys.showEqualizer)
+        }
+    }
+
     public var launchAtLogin: Bool = false
     public var launchAtLoginError: String?
 
@@ -60,6 +74,18 @@ public final class PreferencesStore {
             self.enableMarquee = defaults.bool(forKey: Keys.enableMarquee)
         } else {
             self.enableMarquee = true
+        }
+
+        if defaults.object(forKey: Keys.showWhenPaused) != nil {
+            self.showWhenPaused = defaults.bool(forKey: Keys.showWhenPaused)
+        } else {
+            self.showWhenPaused = false
+        }
+
+        if defaults.object(forKey: Keys.showEqualizer) != nil {
+            self.showEqualizer = defaults.bool(forKey: Keys.showEqualizer)
+        } else {
+            self.showEqualizer = false
         }
 
         if Bundle.main.bundleURL.pathExtension == "app" {

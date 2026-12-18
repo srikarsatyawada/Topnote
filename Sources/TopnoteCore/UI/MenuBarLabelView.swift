@@ -7,6 +7,9 @@ public enum MenuBarTextMetrics {
     public static let statusBarHeight: CGFloat = 22
     public static let marqueeGap: CGFloat = 32
     public static let marqueeSpeed: CGFloat = 24 // points per second
+    public static let equalizerWidth: CGFloat = 11
+    public static let equalizerSpacing: CGFloat = 6
+    public static let equalizerSlotWidth: CGFloat = equalizerWidth + equalizerSpacing
 
     @MainActor
     public static func measuredWidth(for text: String) -> CGFloat {
@@ -23,20 +26,38 @@ public struct MenuBarLabelConfig: Equatable, Sendable {
     public let measuredTextWidth: CGFloat
     public let maxWidth: CGFloat
     public let enableMarquee: Bool
+    public let showEqualizer: Bool
+    public let isPlaying: Bool
+    public let isDimmed: Bool
 
-    public init(text: String, measuredTextWidth: CGFloat, maxWidth: CGFloat, enableMarquee: Bool) {
+    public init(
+        text: String,
+        measuredTextWidth: CGFloat,
+        maxWidth: CGFloat,
+        enableMarquee: Bool,
+        showEqualizer: Bool = false,
+        isPlaying: Bool = true,
+        isDimmed: Bool = false
+    ) {
         self.text = text
         self.measuredTextWidth = measuredTextWidth
         self.maxWidth = maxWidth
         self.enableMarquee = enableMarquee
+        self.showEqualizer = showEqualizer
+        self.isPlaying = isPlaying
+        self.isDimmed = isDimmed
+    }
+
+    public var leadingAccessoryWidth: CGFloat {
+        showEqualizer ? MenuBarTextMetrics.equalizerSlotWidth : 0
     }
 
     public var contentWidth: CGFloat {
-        max(maxWidth - MenuBarTextMetrics.horizontalPadding, 20)
+        max(maxWidth - MenuBarTextMetrics.horizontalPadding - leadingAccessoryWidth, 20)
     }
 
     public var needsScroll: Bool {
-        enableMarquee && measuredTextWidth > contentWidth + 1
+        enableMarquee && isPlaying && measuredTextWidth > contentWidth + 1
     }
 
     public var cycleDistance: CGFloat {
@@ -53,10 +74,14 @@ public struct MenuBarLabelConfig: Equatable, Sendable {
 @MainActor
 public final class MenuBarMarqueeView: NSView {
     private static let marqueeAnimationKey = "topnote.marquee.translation"
+    private static let equalizerAnimationKey = "topnote.equalizer.height"
 
     private let clipLayer = CALayer()
     private let stripLayer = CALayer()
     private let fadeMaskLayer = CAGradientLayer()
+    private let equalizerLayer = CALayer()
+    private var equalizerBars: [CALayer] = []
+    private var isEqualizerAnimating = false
 
     private var config = MenuBarLabelConfig(text: "", measuredTextWidth: 0, maxWidth: 40, enableMarquee: true)
     private var activeAnimationCycleDistance: CGFloat?
@@ -122,6 +147,16 @@ public final class MenuBarMarqueeView: NSView {
         stripLayer.position = CGPoint(x: 0, y: 0)
         clipLayer.addSublayer(stripLayer)
 
+        equalizerLayer.isHidden = true
+        rootLayer.addSublayer(equalizerLayer)
+        for _ in 0..<3 {
+            let bar = CALayer()
+            bar.anchorPoint = CGPoint(x: 0.5, y: 0.0)
+            bar.cornerRadius = 1.0
+            equalizerLayer.addSublayer(bar)
+            equalizerBars.append(bar)
+        }
+
         fadeMaskLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
         fadeMaskLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
         fadeMaskLayer.colors = [
@@ -138,13 +173,17 @@ public final class MenuBarMarqueeView: NSView {
         guard bounds.width > 0, bounds.height > 0 else { return }
 
         let inset = MenuBarTextMetrics.horizontalPadding / 2
-        let availableWidth = max(bounds.width - MenuBarTextMetrics.horizontalPadding, 20)
+        let accessoryWidth = config.leadingAccessoryWidth
+        let availableWidth = max(bounds.width - MenuBarTextMetrics.horizontalPadding - accessoryWidth, 20)
         let scale = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        clipLayer.frame = CGRect(x: inset, y: 0, width: availableWidth, height: bounds.height)
+        layer?.opacity = config.isDimmed ? 0.52 : 1.0
+        updateEqualizerLayout(inset: inset, height: bounds.height, scale: scale)
+
+        clipLayer.frame = CGRect(x: inset + accessoryWidth, y: 0, width: availableWidth, height: bounds.height)
         stripLayer.contentsScale = scale
 
         if config.needsScroll {
@@ -214,6 +253,71 @@ public final class MenuBarMarqueeView: NSView {
     private func stopMarqueeAnimation() {
         stripLayer.removeAnimation(forKey: Self.marqueeAnimationKey)
         activeAnimationCycleDistance = nil
+    }
+
+    private func updateEqualizerLayout(inset: CGFloat, height: CGFloat, scale: CGFloat) {
+        guard config.showEqualizer else {
+            equalizerLayer.isHidden = true
+            stopEqualizerAnimation()
+            return
+        }
+
+        equalizerLayer.isHidden = false
+        let eqWidth = MenuBarTextMetrics.equalizerWidth
+        let eqHeight: CGFloat = 11
+        let eqY = floor((height - eqHeight) / 2.0)
+        equalizerLayer.frame = CGRect(x: inset, y: eqY, width: eqWidth, height: eqHeight)
+
+        let barWidth: CGFloat = 2.2
+        let barSpacing: CGFloat = 2.2
+        let restingHeights: [CGFloat] = [3.5, 5.5, 4.0]
+        var barColor: CGColor = NSColor.labelColor.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            barColor = NSColor.labelColor.cgColor
+        }
+
+        for (idx, bar) in equalizerBars.enumerated() {
+            bar.contentsScale = scale
+            bar.backgroundColor = barColor
+            let centerX = CGFloat(idx) * (barWidth + barSpacing) + barWidth / 2.0
+            bar.position = CGPoint(x: centerX, y: 0)
+            bar.bounds = CGRect(x: 0, y: 0, width: barWidth, height: restingHeights[idx])
+        }
+
+        if config.isPlaying {
+            startEqualizerAnimationIfNeeded()
+        } else {
+            stopEqualizerAnimation()
+        }
+    }
+
+    private func startEqualizerAnimationIfNeeded() {
+        guard !isEqualizerAnimating else { return }
+        let keyframes: [[CGFloat]] = [
+            [3.0, 10.5, 4.5, 8.5, 3.0],
+            [8.5, 3.5, 11.0, 5.0, 8.5],
+            [4.5, 9.0, 3.0, 10.0, 4.5]
+        ]
+        let durations: [CFTimeInterval] = [1.05, 0.88, 1.18]
+
+        for (idx, bar) in equalizerBars.enumerated() {
+            let anim = CAKeyframeAnimation(keyPath: "bounds.size.height")
+            anim.values = keyframes[idx]
+            anim.duration = durations[idx]
+            anim.repeatCount = .infinity
+            anim.calculationMode = .linear
+            anim.isRemovedOnCompletion = false
+            bar.add(anim, forKey: Self.equalizerAnimationKey)
+        }
+        isEqualizerAnimating = true
+    }
+
+    private func stopEqualizerAnimation() {
+        guard isEqualizerAnimating else { return }
+        for bar in equalizerBars {
+            bar.removeAnimation(forKey: Self.equalizerAnimationKey)
+        }
+        isEqualizerAnimating = false
     }
 
     private func renderStripImage(

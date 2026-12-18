@@ -9,6 +9,9 @@ public final class PopoverUIState {
     public var isScrubbing: Bool = false
     public var scrubFraction: Double = 0
     public var isHoveringProgress: Bool = false
+    public var isDraggingVolume: Bool = false
+    public var volumeDragFraction: Double = 1
+    public var isHoveringVolume: Bool = false
     public init() {}
 }
 
@@ -31,24 +34,54 @@ public struct MiniPlayerPopoverView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if !spotify.track.title.isEmpty {
-                nowPlayingSection
-            } else {
-                emptyStateSection
-            }
+        ZStack {
+            ambientBackgroundView
 
-            Divider()
+            VStack(alignment: .leading, spacing: 12) {
+                if !spotify.track.title.isEmpty {
+                    nowPlayingSection
+                } else {
+                    emptyStateSection
+                }
 
-            footerRow
-
-            if uiState.showPreferences {
                 Divider()
-                preferencesSection
+
+                footerRow
+
+                if uiState.showPreferences {
+                    Divider()
+                    preferencesSection
+                }
             }
+            .padding(14)
         }
-        .padding(14)
         .frame(width: 296)
+        .clipped()
+    }
+
+    @ViewBuilder
+    private var ambientBackgroundView: some View {
+        if let image = spotify.artwork {
+            GeometryReader { geo in
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: geo.size.width * 1.4, height: geo.size.height * 1.4)
+                    .position(x: geo.size.width / 2, y: geo.size.height * 0.35)
+                    .blur(radius: 36, opaque: false)
+                    .saturation(1.35)
+                    .opacity(0.18)
+                    .mask(
+                        LinearGradient(
+                            colors: [.black, .black.opacity(0.55), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            }
+            .allowsHitTesting(false)
+            .animation(.easeInOut(duration: 0.45), value: spotify.track.id)
+        }
     }
 
     private var nowPlayingSection: some View {
@@ -84,6 +117,8 @@ public struct MiniPlayerPopoverView: View {
             }
 
             controlsRow
+
+            volumeRow
         }
     }
 
@@ -200,8 +235,25 @@ public struct MiniPlayerPopoverView: View {
     }
 
     private var controlsRow: some View {
-        HStack(spacing: 18) {
-            Spacer()
+        HStack(spacing: 14) {
+            Button {
+                spotify.toggleShuffle()
+            } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 12, weight: spotify.isShuffling ? .semibold : .regular))
+                        .foregroundStyle(spotify.isShuffling ? Color.accentColor : .secondary)
+                    Circle()
+                        .fill(spotify.isShuffling ? Color.accentColor : Color.clear)
+                        .frame(width: 3, height: 3)
+                }
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(spotify.isShuffling ? "Shuffle: On" : "Shuffle: Off")
+
+            Spacer(minLength: 0)
 
             Button {
                 spotify.previousTrack()
@@ -234,7 +286,128 @@ public struct MiniPlayerPopoverView: View {
             .buttonStyle(.plain)
             .help("Next Track")
 
-            Spacer()
+            Spacer(minLength: 0)
+
+            Button {
+                spotify.cycleRepeat()
+            } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: spotify.repeatMode.symbolName)
+                        .font(.system(size: 12, weight: spotify.repeatMode.isActive ? .semibold : .regular))
+                        .foregroundStyle(spotify.repeatMode.isActive ? Color.accentColor : .secondary)
+                    Circle()
+                        .fill(spotify.repeatMode.isActive ? Color.accentColor : Color.clear)
+                        .frame(width: 3, height: 3)
+                }
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(spotify.repeatMode.helpText)
+        }
+    }
+
+    private var displayedVolumeFraction: Double {
+        if uiState.isDraggingVolume {
+            return uiState.volumeDragFraction
+        }
+        return min(max(spotify.volume / 100.0, 0), 1)
+    }
+
+    private var volumeSymbolName: String {
+        let vol = displayedVolumeFraction
+        if vol <= 0.001 {
+            return "speaker.slash.fill"
+        } else if vol < 0.34 {
+            return "speaker.wave.1.fill"
+        } else if vol < 0.67 {
+            return "speaker.wave.2.fill"
+        } else {
+            return "speaker.wave.3.fill"
+        }
+    }
+
+    private var volumeRow: some View {
+        let isActive = uiState.isHoveringVolume || uiState.isDraggingVolume
+        let barHeight: CGFloat = isActive ? 5 : 3.5
+        let thumbSize: CGFloat = 9
+
+        return HStack(spacing: 8) {
+            Button {
+                spotify.toggleMute()
+            } label: {
+                Image(systemName: volumeSymbolName)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(displayedVolumeFraction <= 0.001 ? "Unmute" : "Mute")
+
+            GeometryReader { geo in
+                let width = max(geo.size.width, 1)
+                let filledWidth = width * displayedVolumeFraction
+                let thumbX = min(max(filledWidth, thumbSize / 2), max(width - thumbSize / 2, thumbSize / 2))
+
+                ZStack(alignment: .leading) {
+                    Color.clear
+
+                    Capsule()
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(height: barHeight)
+
+                    Capsule()
+                        .fill(Color.primary.opacity(isActive ? 0.85 : 0.65))
+                        .frame(width: max(0, filledWidth), height: barHeight)
+
+                    if isActive {
+                        Circle()
+                            .fill(Color.primary)
+                            .frame(width: thumbSize, height: thumbSize)
+                            .shadow(color: .black.opacity(0.25), radius: 1.5, y: 0.5)
+                            .position(x: thumbX, y: geo.size.height / 2)
+                    }
+                }
+                .contentShape(Rectangle())
+                .animation(.easeOut(duration: 0.12), value: isActive)
+                .gesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                        .onChanged { value in
+                            let fraction = min(max(value.location.x / width, 0), 1)
+                            uiState.isDraggingVolume = true
+                            uiState.volumeDragFraction = fraction
+                            spotify.setVolume(fraction * 100.0)
+                        }
+                        .onEnded { value in
+                            let fraction = min(max(value.location.x / width, 0), 1)
+                            uiState.volumeDragFraction = fraction
+                            spotify.setVolume(fraction * 100.0)
+                            uiState.isDraggingVolume = false
+                        }
+                )
+            }
+            .frame(height: 14)
+            .onHover { hovering in
+                uiState.isHoveringVolume = hovering
+                if hovering {
+                    NSCursor.pointingHand.set()
+                } else {
+                    NSCursor.arrow.set()
+                }
+            }
+            .onDisappear {
+                if uiState.isHoveringVolume {
+                    uiState.isHoveringVolume = false
+                    NSCursor.arrow.set()
+                }
+                uiState.isDraggingVolume = false
+            }
+
+            Text("\(Int((displayedVolumeFraction * 100).rounded()))%")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, alignment: .trailing)
         }
     }
 
@@ -323,6 +496,16 @@ public struct MiniPlayerPopoverView: View {
             }
 
             Toggle("Scroll long titles (marquee)", isOn: $preferences.enableMarquee)
+                .font(.system(size: 11.5))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+            Toggle("Show when paused", isOn: $preferences.showWhenPaused)
+                .font(.system(size: 11.5))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+            Toggle("Show equalizer in menu bar", isOn: $preferences.showEqualizer)
                 .font(.system(size: 11.5))
                 .toggleStyle(.switch)
                 .controlSize(.small)

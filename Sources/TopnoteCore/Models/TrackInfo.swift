@@ -17,6 +17,36 @@ public enum PlaybackState: String, Sendable, Equatable {
     }
 }
 
+public enum RepeatMode: String, Sendable, Equatable {
+    case off
+    case all
+    case one
+
+    public var isActive: Bool {
+        self != .off
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .one:
+            return "repeat.1"
+        case .off, .all:
+            return "repeat"
+        }
+    }
+
+    public var helpText: String {
+        switch self {
+        case .off:
+            return "Repeat: Off"
+        case .all:
+            return "Repeat: All"
+        case .one:
+            return "Repeat: One"
+        }
+    }
+}
+
 public enum DisplayFormat: String, CaseIterable, Identifiable, Sendable {
     case songArtist = "song_artist"
     case artistSong = "artist_song"
@@ -78,7 +108,20 @@ public struct TrackInfo: Equatable, Sendable {
     }
 
     public var shouldShowInMenuBar: Bool {
-        state == .playing && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        shouldShowInMenuBar(showWhenPaused: false)
+    }
+
+    public func shouldShowInMenuBar(showWhenPaused: Bool) -> Bool {
+        let hasTitle = !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasTitle else { return false }
+        switch state {
+        case .playing:
+            return true
+        case .paused:
+            return showWhenPaused
+        case .stopped:
+            return false
+        }
     }
 
     public func formattedMenuBarText(format: DisplayFormat) -> String {
@@ -131,6 +174,20 @@ public struct SpotifyNotificationPayload: Sendable {
     }
 }
 
+public struct SpotifyPlaybackSnapshot: Equatable, Sendable {
+    public let track: TrackInfo
+    public let volume: Double?
+    public let isShuffling: Bool?
+    public let repeatMode: RepeatMode?
+
+    public init(track: TrackInfo, volume: Double?, isShuffling: Bool?, repeatMode: RepeatMode?) {
+        self.track = track
+        self.volume = volume
+        self.isShuffling = isShuffling
+        self.repeatMode = repeatMode
+    }
+}
+
 public enum SpotifyParser {
     public static let fieldSeparator = "\u{001F}"
 
@@ -169,6 +226,41 @@ public enum SpotifyParser {
             durationSeconds: max(durationSeconds, 0),
             positionSeconds: max(positionSeconds, 0),
             state: state
+        )
+    }
+
+    /// Parses the extended delimited output returned by Spotify AppleScript:
+    /// `state␟id␟title␟artist␟album␟artworkURL␟durationMs␟positionSec[␟volume␟shuffling␟repeating]`
+    public static func parseAppleScriptSnapshot(_ output: String) -> SpotifyPlaybackSnapshot? {
+        guard let track = parseAppleScriptOutput(output) else { return nil }
+        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.components(separatedBy: fieldSeparator)
+
+        var volume: Double?
+        var isShuffling: Bool?
+        var repeatMode: RepeatMode?
+
+        if parts.count >= 11 {
+            if let rawVol = Double(parts[8].trimmingCharacters(in: .whitespacesAndNewlines)), rawVol.isFinite {
+                volume = min(max(rawVol, 0), 100)
+            }
+            let shuffleStr = parts[9].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if shuffleStr == "true" || shuffleStr == "false" {
+                isShuffling = (shuffleStr == "true")
+            }
+            let repeatStr = parts[10].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if repeatStr == "true" {
+                repeatMode = .all
+            } else if repeatStr == "false" {
+                repeatMode = .off
+            }
+        }
+
+        return SpotifyPlaybackSnapshot(
+            track: track,
+            volume: volume,
+            isShuffling: isShuffling,
+            repeatMode: repeatMode
         )
     }
 

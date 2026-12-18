@@ -11,6 +11,9 @@ public final class SpotifyController {
     public private(set) var track: TrackInfo = .empty
     public private(set) var artwork: NSImage?
     public private(set) var isSpotifyRunning: Bool = false
+    public private(set) var volume: Double = 100
+    public private(set) var isShuffling: Bool = false
+    public private(set) var repeatMode: RepeatMode = .off
     public var isPopoverOpen: Bool = false {
         didSet {
             updateProgressTimer()
@@ -24,12 +27,18 @@ public final class SpotifyController {
     private var artworkTask: Task<Void, Never>?
     private var progressTask: Task<Void, Never>?
     private var seekTask: Task<Void, Never>?
+    private var volumeTask: Task<Void, Never>?
+    private var lastNonZeroVolume: Double = 70
     private var distributedObserver: NSObjectProtocol?
     private var terminateObserver: NSObjectProtocol?
     private var launchObserver: NSObjectProtocol?
 
     public var shouldShowInMenuBar: Bool {
         track.shouldShowInMenuBar
+    }
+
+    public func shouldShowInMenuBar(showWhenPaused: Bool) -> Bool {
+        track.shouldShowInMenuBar(showWhenPaused: showWhenPaused)
     }
 
     public init() {
@@ -97,6 +106,7 @@ public final class SpotifyController {
         artworkTask?.cancel()
         progressTask?.cancel()
         seekTask?.cancel()
+        volumeTask?.cancel()
     }
 
     public func refreshFromSpotify() async {
@@ -110,8 +120,11 @@ public final class SpotifyController {
         set sep to ASCII character 31
         tell application "Spotify"
             set pState to (player state as string)
+            set pVol to sound volume
+            set pShuf to shuffling
+            set pRep to repeating
             if pState is "stopped" then
-                return "stopped" & sep & "" & sep & "" & sep & "" & sep & "" & sep & "" & sep & "0" & sep & "0"
+                return "stopped" & sep & "" & sep & "" & sep & "" & sep & "" & sep & "" & sep & "0" & sep & "0" & sep & pVol & sep & pShuf & sep & pRep
             end if
             set tID to id of current track
             set tName to name of current track
@@ -120,22 +133,34 @@ public final class SpotifyController {
             set tArtwork to artwork url of current track
             set tDuration to duration of current track
             set tPosition to player position
-            return pState & sep & tID & sep & tName & sep & tArtist & sep & tAlbum & sep & tArtwork & sep & tDuration & sep & tPosition
+            return pState & sep & tID & sep & tName & sep & tArtist & sep & tAlbum & sep & tArtwork & sep & tDuration & sep & tPosition & sep & pVol & sep & pShuf & sep & pRep
         end tell
         """
 
         guard let output = await Self.runAppleScript(script),
-              let parsed = SpotifyParser.parseAppleScriptOutput(output) else {
+              let snapshot = SpotifyParser.parseAppleScriptSnapshot(output) else {
             return
         }
 
         let previousArtworkURL = track.artworkURL
         let previousTrackID = track.id
-        track = parsed
+        track = snapshot.track
+        if let vol = snapshot.volume {
+            volume = vol
+            if vol > 0 {
+                lastNonZeroVolume = vol
+            }
+        }
+        if let shuf = snapshot.isShuffling {
+            isShuffling = shuf
+        }
+        if let rep = snapshot.repeatMode {
+            repeatMode = rep
+        }
         updateProgressTimer()
 
-        if parsed.id != previousTrackID || parsed.artworkURL != previousArtworkURL || artwork == nil {
-            loadArtwork(for: parsed.artworkURL)
+        if snapshot.track.id != previousTrackID || snapshot.track.artworkURL != previousArtworkURL || artwork == nil {
+            loadArtwork(for: snapshot.track.artworkURL)
         }
     }
 
@@ -192,6 +217,74 @@ public final class SpotifyController {
         let safeSeconds = (seconds.isFinite && seconds > 0) ? seconds : 0
         let formatted = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), safeSeconds)
         return "tell application \"Spotify\" to set player position to \(formatted)"
+    }
+
+    public func setVolume(_ newVolume: Double) {
+        guard Self.checkSpotifyRunning() else { return }
+        let clamped = Self.clampVolume(newVolume)
+        volume = clamped
+        if clamped > 0 {
+            lastNonZeroVolume = clamped
+        }
+
+        volumeTask?.cancel()
+        let script = Self.makeVolumeAppleScript(volume: clamped)
+        volumeTask = Task {
+            try? await Task.sleep(for: .milliseconds(35))
+            guard !Task.isCancelled else { return }
+            _ = await Self.runAppleScript(script)
+        }
+    }
+
+    public func toggleMute() {
+        if volume > 0 {
+            lastNonZeroVolume = volume
+            setVolume(0)
+        } else {
+            setVolume(max(lastNonZeroVolume, 20))
+        }
+    }
+
+    public func toggleShuffle() {
+        guard Self.checkSpotifyRunning() else { return }
+        let nextValue = !isShuffling
+        isShuffling = nextValue
+        let script = Self.makeShuffleAppleScript(enabled: nextValue)
+        Task { [weak self] in
+            _ = await Self.runAppleScript(script)
+            try? await Task.sleep(for: .milliseconds(120))
+            await self?.refreshFromSpotify()
+        }
+    }
+
+    public func cycleRepeat() {
+        guard Self.checkSpotifyRunning() else { return }
+        let nextEnabled = !repeatMode.isActive
+        repeatMode = nextEnabled ? .all : .off
+        let script = Self.makeRepeatAppleScript(enabled: nextEnabled)
+        Task { [weak self] in
+            _ = await Self.runAppleScript(script)
+            try? await Task.sleep(for: .milliseconds(120))
+            await self?.refreshFromSpotify()
+        }
+    }
+
+    public nonisolated static func clampVolume(_ volume: Double) -> Double {
+        guard volume.isFinite else { return 0 }
+        return min(max(volume.rounded(), 0), 100)
+    }
+
+    public nonisolated static func makeVolumeAppleScript(volume: Double) -> String {
+        let intVol = Int(clampVolume(volume))
+        return "tell application \"Spotify\" to set sound volume to \(intVol)"
+    }
+
+    public nonisolated static func makeShuffleAppleScript(enabled: Bool) -> String {
+        "tell application \"Spotify\" to set shuffling to \(enabled ? "true" : "false")"
+    }
+
+    public nonisolated static func makeRepeatAppleScript(enabled: Bool) -> String {
+        "tell application \"Spotify\" to set repeating to \(enabled ? "true" : "false")"
     }
 
     public func openSpotify() {
