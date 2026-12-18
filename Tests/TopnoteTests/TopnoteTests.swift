@@ -188,3 +188,35 @@ struct PreferencesStoreTests {
         #expect(reloaded.enableMarquee == false)
     }
 }
+
+@Suite("MenuBarLabelConfig")
+struct MenuBarLabelConfigTests {
+    @Test("Determines continuous marquee scrolling and cycle metrics")
+    func marqueeMetrics() {
+        let shortConfig = MenuBarLabelConfig(
+            text: "Short",
+            measuredTextWidth: 40,
+            maxWidth: 160,
+            enableMarquee: true
+        )
+        #expect(shortConfig.needsScroll == false)
+
+        let longConfig = MenuBarLabelConfig(
+            text: "A Very Long Track Title – Some Artist Name",
+            measuredTextWidth: 260,
+            maxWidth: 160,
+            enableMarquee: true
+        )
+        #expect(longConfig.needsScroll == true)
+        #expect(longConfig.cycleDistance == 260 + MenuBarTextMetrics.marqueeGap)
+        #expect(longConfig.scrollDuration == Double(longConfig.cycleDistance / MenuBarTextMetrics.marqueeSpeed))
+
+        let disabledConfig = MenuBarLabelConfig(
+            text: "A Very Long Track Title – Some Artist Name",
+            measuredTextWidth: 260,
+            maxWidth: 160,
+            enableMarquee: false
+        )
+        #expect(disabledConfig.needsScroll == false)
+    }
+}

@@ -111,7 +111,7 @@ swift test
 ./scripts/release.sh
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on opening pull requests.
+See [CHANGELOG.md](CHANGELOG.md) for recent updates and bug fixes, and [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on opening pull requests.
 
 ---
 

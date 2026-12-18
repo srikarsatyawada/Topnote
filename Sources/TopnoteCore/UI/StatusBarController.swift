@@ -2,19 +2,14 @@ import AppKit
 import Observation
 import SwiftUI
 
-private final class NonInteractiveHostingView<Content: View>: NSHostingView<Content> {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
-    }
-}
-
 @MainActor
 public final class StatusBarController: NSObject, NSPopoverDelegate {
     private let spotify: SpotifyController
     private let preferences: PreferencesStore
     private let statusItem: NSStatusItem
     private let popover: NSPopover
-    private var labelHostingView: NonInteractiveHostingView<MenuBarLabelView>?
+    private var marqueeView: MenuBarMarqueeView?
+    private var currentLabelConfig: MenuBarLabelConfig?
     private var globalClickMonitor: Any?
     private var temporarilyVisible: Bool = false
 
@@ -54,25 +49,18 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.title = ""
 
-        let hostingView = NonInteractiveHostingView(
-            rootView: MenuBarLabelView(
-                text: "",
-                measuredTextWidth: 0,
-                maxWidth: CGFloat(preferences.maxWidth),
-                enableMarquee: preferences.enableMarquee
-            )
-        )
-        hostingView.translatesAutoresizingMaskIntoConstraints = false
-        button.addSubview(hostingView)
+        let marqueeView = MenuBarMarqueeView(frame: button.bounds)
+        marqueeView.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(marqueeView)
 
         NSLayoutConstraint.activate([
-            hostingView.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-            hostingView.trailingAnchor.constraint(equalTo: button.trailingAnchor),
-            hostingView.topAnchor.constraint(equalTo: button.topAnchor),
-            hostingView.bottomAnchor.constraint(equalTo: button.bottomAnchor)
+            marqueeView.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            marqueeView.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            marqueeView.topAnchor.constraint(equalTo: button.topAnchor),
+            marqueeView.bottomAnchor.constraint(equalTo: button.bottomAnchor)
         ])
 
-        self.labelHostingView = hostingView
+        self.marqueeView = marqueeView
     }
 
     private func configurePopover() {
@@ -117,13 +105,17 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         let intrinsicWidth = textWidth + MenuBarTextMetrics.horizontalPadding
         let clampedWidth = min(max(intrinsicWidth, 40), maxW)
 
-        statusItem.length = clampedWidth
-        labelHostingView?.rootView = MenuBarLabelView(
+        let newConfig = MenuBarLabelConfig(
             text: displayText,
             measuredTextWidth: textWidth,
             maxWidth: clampedWidth,
             enableMarquee: preferences.enableMarquee
         )
+
+        guard newConfig != currentLabelConfig else { return }
+        currentLabelConfig = newConfig
+        statusItem.length = clampedWidth
+        marqueeView?.configure(newConfig)
     }
 
     @objc private func handleStatusBarClick(_ sender: AnyObject?) {
